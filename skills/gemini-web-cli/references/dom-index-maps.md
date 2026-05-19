@@ -1,43 +1,26 @@
-# Gemini Upload Flow — Verified Index Maps
+# Gemini 页面 DOM 索引变化记录
 
-Gemini's DOM indexes shift on every fresh page load. The only reliable way to find elements is `state` → read the text/aria-label of each indexed element.
+## 实测记录
 
-## Index map (Run 1 — first fresh load)
+以下为不同会话中 Gemini 页面关键元素的 DOM 索引。
 
-| Action | ARIA label | Index |
-|--------|-----------|-------|
-| 上传和工具 (upload menu trigger) | `aria-label=上传和工具` | 199 |
-| 上传文件 (file picker menu item) | `aria-label=上传文件. 文档、数据、代码文件` | 206 |
-| file input (hidden) | `input[type=file]` | 216 (nodeId) |
-| contenteditable input box | `aria-label=为 Gemini 输入提示` | 201 |
-| 发送 button | `aria-label=发送` | 210 (gem-icon-button) |
-| file attachment chip | `gem-attachment` | 199 |
+**规律：** 索引随页面布局和视口宽度变化（每次偏移 1-2），语义选择器始终稳定。**禁止硬编码索引**，优先使用语义选择器。
 
-## Index map (Run 2 — second fresh load, same session)
+## 2026-05-20 实测
 
-| Action | Index |
-|--------|-------|
-| 上传和工具 | 139 |
-| 上传文件 | 146 |
-| contenteditable input box (before file) | 136 |
-| contenteditable input box (after file) | 141 |
-| file attachment chip | 139 |
-| 发送 button | 154 |
+| 元素 | 索引（会话1） | 索引（会话2） | 语义选择器（推荐） |
+|------|:----------:|:----------:|-------------------|
+| 上传和工具按钮 | ~139 / ~144 | ~19 / ~38 | `--name "上传和工具"` |
+| 上传文件菜单项 | ~146 | ~44 | `--name "上传文件."` |
+| 输入框（contenteditable） | ~136 / ~141 | ~35 | `--name "为 Gemini 输入提示"` |
+| 发送按钮 | ~149 | ~43 / ~48 | `--name "发送"` |
+| 麦克风按钮 | ~136 | ~34 | `--name "麦克风"` |
+| 模式选择器 | ~135 | ~33 | `--name "打开模式选择器"` |
 
-## Key observations
+## 提取回复的稳定选择器
 
-- Indexes shrink/expand with sidebar state, conversation history count, and A/B test variants.
-- File attachment chip replaces the upload button slot at ~139-144 range.
-- Sending a message shifts indexes by ~50 as conversation history renders.
-- After response received, send button is replaced by a "停止回答" button (~222 range).
-- Response text is inside `#message-content-id-r_<sessionId>` or `#model-response-message-contentr_<sessionId>`.
-
-## Best practice
-
-```powershell
-# 1. Always state first
-opencli browser gemini state
-
-# 2. Find elements by scanning aria-label, not by assuming hardcoded indexes
-# 3. After each mutation (click, file attach, fill), re-state to get current indexes
-```
+| 用途 | 选择器 | 说明 |
+|------|--------|------|
+| 回复消息数量 | `document.querySelectorAll('[id^=message-content-id]').length` | 稳定，不受布局影响 |
+| 最新回复内容 | `document.querySelectorAll('[id^=message-content-id]')[last].innerText` | 取最后一个 |
+| 生成状态检测 | `document.querySelector('button[aria-label*=停止]') ? 'generating' : 'done'` | 存在=生成中 |

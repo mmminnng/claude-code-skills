@@ -1,33 +1,77 @@
-# File Upload via eval (verified workaround for `opencli upload` bug)
+# 文件上传 eval 注入完整脚本
 
-When `opencli browser gemini upload <file>` fails with `SyntaxError: Identifier 'markerAttr' has already been declared` (opencli v1.7.22 bug), use `eval` to inject file content into the hidden `<input type=file>` element.
+## 前置要求
 
-## Verified eval code (text files)
+1. 文件已复制到 ASCII 路径（无中文），例如 `D:\temp\report.md`
+2. Chrome 视口宽度 >= 1000px
+3. `opencli browser gemini` 已绑定到 Gemini 页面
+4. 已点击"上传文件"菜单项，`input[type=file]` 元素存在
+
+## 注入脚本（PS1 文件）
+
+保存为 `inject_file.ps1`，通过 `pwsh -noprofile -File inject_file.ps1` 执行。
 
 ```powershell
-opencli browser gemini eval "(()=>{
-  const i=document.querySelector('input[type=file]');
-  if(!i) return 'ERROR: no file input found';
-  const c='<file content as string>';
-  const f=new File([c], 'filename.txt', {type:'text/plain'});
-  const dt=new DataTransfer();
+$filePath = 'D:\temp\report.md'
+$fileName = 'IDEA_REPORT.md'
+$mimeType = 'text/markdown'
+
+$bytes = [System.IO.File]::ReadAllBytes($filePath)
+$base64 = [System.Convert]::ToBase64String($bytes)
+
+# 使用 TextDecoder 替代废弃的 escape(atob())
+$jsCode = @"
+(() => {
+  const i = document.querySelector('input[type=file]');
+  if (!i) return 'ERROR: no file input found';
+
+  const base64 = '$base64';
+  const binaryStr = atob(base64);
+  const bytes = new Uint8Array(binaryStr.length);
+  for (let j = 0; j < binaryStr.length; j++) {
+    bytes[j] = binaryStr.charCodeAt(j);
+  }
+  const decoded = new TextDecoder('utf-8').decode(bytes);
+
+  const f = new File([decoded], '$fileName', { type: '$mimeType' });
+  const dt = new DataTransfer();
   dt.items.add(f);
-  Object.defineProperty(i,'files',{value:dt.files});
-  i.dispatchEvent(new Event('change',{bubbles:true}));
-  return 'OK:'+f.name;
-})()"
+  Object.defineProperty(i, 'files', { value: dt.files });
+  i.dispatchEvent(new Event('change', { bubbles: true }));
+  return 'OK: ' + f.name + ' (' + decoded.length + ' chars)';
+})()
+"@
+
+$result = opencli browser gemini eval $jsCode
+Write-Host $result
 ```
 
-## Notes
+## 验证
 
-- **In-memory only**: Creates File objects in browser memory, not read from disk. Suitable for text files created or read by the agent.
-- **Binary files**: For images/PDFs, use CDP `DOM.setFileInputFiles` instead (runs in a separate Python script on Windows).
-- **Verification**: After `eval`, run `opencli browser gemini state` — look for a `gem-attachment` chip showing the filename.
-- **Index shift**: After file attachment, button indexes shift by ~3-4. Re-state before clicking send.
+执行后检查：`opencli browser gemini state` 中应出现 `<gem-attachment>` 芯片，文件名正确。
 
-## Full two-run verification
+## 备选：简化版（短文件，<10KB）
 
-**Run 1 (first load)**: upload-btn=199, upload-file=206, input=201, send=210
-**Run 2 (fresh page)**: upload-btn=139, upload-file=146, input=136/141, send=154
+文件较短时可用简化版，但 `escape()` 已废弃（MDN 标记为 deprecated），仅作紧急回退：
 
-Always re-discover via `state` before clicking.
+```powershell
+$jsCode = @"
+(() => {
+  const i = document.querySelector('input[type=file]');
+  if (!i) return 'ERROR: no file input';
+  const decoded = decodeURIComponent(escape(atob('$base64')));
+  const f = new File([decoded], '$fileName', {type:'$mimeType'});
+  const dt = new DataTransfer();
+  dt.items.add(f);
+  Object.defineProperty(i, 'files', {value:dt.files});
+  i.dispatchEvent(new Event('change',{bubbles:true}));
+  return 'OK: ' + f.name;
+})()
+"@
+```
+
+## 已知限制
+
+- 仅支持文本文件（.md / .txt / .json / .csv 等）
+- 图片、PDF 等二进制文件需用 CDP `DOM.setFileInputFiles`
+- 文件过大（>1MB）可能导致 base64 字符串超出 PowerShell 变量长度限制
